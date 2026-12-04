@@ -406,3 +406,21 @@ Por dominio:
   - `livekit_sip`.
 
   En esta cuenta, el runtime de voz es **LiveKit**, no Retell. El campo `voice_retell_agent_id` del JSON viejo de plantillas hoy se llama `voice_voice-provider_agent_id`.
+
+## Llamadas de prueba reales — 2026-12-04
+
+Con aprobación del usuario: se desactivó `enable_voicemail_detection` en "Tadap - Agente Personalizado" y se creó el flow "Tadap - Test llamada webhook" (Webhook POST → nodo "Dapta Phone Call Input Agent" → Respuesta, validado con `strict=false`). Se dispararon dos llamadas a dos celulares colombianos (+57) del usuario.
+
+**Lo que devuelve el flow (resuelve la pregunta 5):** la respuesta del webhook trae **de forma síncrona** el objeto de la llamada: `call_id`, `call_status: "registered"`, `agent_id`, `from_number`, `to_number`, `direction` y `dynamic_variables`. Con ese `call_id`, `get_call` entrega luego el estado, `disconnection_reason`, `in_voicemail`, la transcripción, el resumen, el sentimiento, la grabación y el costo.
+
+**El "Agent ID for flows" es `agent_` + el UUID del agente** (`agent_3137417d-…`), así que se puede derivar de lo que devuelve `create_voice_agent` (corrige la pregunta 3).
+
+**Llamada 1 (primer número):** el teléfono **no sonó**. La llamada se conectó igual: 69 s, `disconnection_reason: inactivity`, el lado remoto solo entregó "audio no reconocido". Costó 666 créditos. Hipótesis: el operador del número desvía las llamadas internacionales o marcadas como spam a un buzón o un mensaje grabado sin hacer sonar el teléfono. Los cortes de ~2,7 s de las pruebas anteriores probablemente eran ese mismo buzón, **bien** detectado: no hubo falsa detección.
+
+**Llamada 2 (segundo número):** sonó y se atendió. 204 s, `disconnection_reason: agent_hangup`, `in_voicemail: false`. Costó 1.332 créditos (≈333 por minuto iniciado). Las variables llegaron a `llm_dynamic_variables` (`nombre`, `negocio`, más un `current_time` que agrega Dapta). El agente siguió su prompt actual (Alegra) de forma natural.
+
+**Observaciones para la implementación:**
+- El agente no conoce el número al que llama ("No puedo ver el número desde el que hablamos"): hay que pasarle como variables todo lo que ya sabemos del Lead.
+- La duración no está topada en la práctica (204 s en una prueba): hay que fijar `max_call_duration_ms`.
+- Algunos operadores colombianos pueden no hacer sonar una llamada desde el número compartido de EE. UU. y Dapta la cobra igual. La detección de buzón de voz sirve para cortar rápido esos casos.
+- Créditos usados en las pruebas: ~2.000 de 106.925.
