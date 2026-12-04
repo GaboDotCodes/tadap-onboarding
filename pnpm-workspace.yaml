@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  core-js: false
+  esbuild: true
+  vue-demi: true
+enableGlobalVirtualStore: false

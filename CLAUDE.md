@@ -11,3 +11,9 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Code
+
+pnpm monorepo: `apps/api` (Hono), `apps/web` (Vue 3), `packages/schemas` (shared zod contract). Rules in `CODING_STANDARDS.md`.
+
+Checks: `pnpm lint`, `pnpm typecheck`, `pnpm test` (API + view seams), `pnpm e2e` (Playwright; starts its own servers unless `E2E_BASE_URL` is set). Full stack: `docker compose up --build` → http://localhost:8080.

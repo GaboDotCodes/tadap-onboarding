@@ -1,0 +1,11 @@
+# Public entry point. Set SITE_ADDRESS to a domain (e.g. tadap.example.com) to
+# get automatic HTTPS; the default serves plain HTTP for local use.
+{$SITE_ADDRESS::80} {
+	handle /api/* {
+		# SSE: Caddy flushes text/event-stream responses immediately.
+		reverse_proxy api:3000
+	}
+	handle {
+		reverse_proxy web:80
+	}
+}

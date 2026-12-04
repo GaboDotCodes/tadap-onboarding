@@ -1,0 +1,17 @@
+:root {
+  --color-text: #14141f;
+  --color-muted: #5c5c70;
+  --color-border: #d9d9e3;
+  --color-accent: #4f46e5;
+  --color-on-accent: #ffffff;
+  --color-notice: #fff4d6;
+  --color-on-notice: #5c4400;
+  --color-danger: #b42318;
+  color: var(--color-text);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+}

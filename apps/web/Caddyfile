@@ -1,0 +1,7 @@
+# Serves the built SPA. TLS and routing to the API live in the root Caddyfile.
+:80 {
+	root * /srv
+	encode zstd gzip
+	try_files {path} /index.html
+	file_server
+}
