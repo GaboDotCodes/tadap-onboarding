@@ -4,10 +4,14 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Redeploys main on demand; the setup wizard uses it for the first deploy.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled; a run on main never is, so a deploy is
+  # never cut off halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -32,6 +36,11 @@ jobs:
   e2e:
     name: Images and E2E (docker compose)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_prefix: ${{ steps.images.outputs.prefix }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -40,6 +49,14 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Name the images
+        id: images
+        # GHCR needs a lowercase path; the tag is the commit.
+        run: |
+          prefix="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<< "$GITHUB_REPOSITORY")"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_PREFIX=$prefix" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$GITHUB_SHA" >> "$GITHUB_ENV"
       - name: Build images and start the stack
         run: docker compose up --detach --build --wait
       - run: pnpm exec playwright install --with-deps chromium
@@ -56,3 +73,102 @@ jobs:
           name: playwright-report
           path: playwright-report
           retention-days: 7
+      # Publishes exactly the images that just passed E2E.
+      - name: Publish images to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          docker compose push api web
+
+  deploy:
+    name: Deploy to production
+    needs: [check, e2e]
+    # Skipped until the setup wizard (deploy/setup-wizard.sh) has configured
+    # the server: see docs/deploy.md.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://${{ vars.SITE_DOMAIN }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TARGET: deploy@${{ vars.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: SSH access
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519)
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Render the server environment
+        # Secrets reach the server only through this file; empty values are
+        # left out so the API's own defaults apply.
+        env:
+          IMAGE_PREFIX: ${{ needs.e2e.outputs.image_prefix }}
+          SITE_ADDRESS: ${{ vars.SITE_DOMAIN }}
+          HTTP_PORT: '80'
+          HTTPS_PORT: '443'
+          POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
+          RESEARCH_TTL_MINUTES: ${{ vars.RESEARCH_TTL_MINUTES }}
+          DEMO_CALL_MAX_SECONDS: ${{ vars.DEMO_CALL_MAX_SECONDS }}
+          RESEARCH_LIMIT_PER_IP_PER_DAY: ${{ vars.RESEARCH_LIMIT_PER_IP_PER_DAY }}
+          RESEARCH_LIMIT_GLOBAL_PER_DAY: ${{ vars.RESEARCH_LIMIT_GLOBAL_PER_DAY }}
+          DEMO_CALL_LIMIT_GLOBAL_PER_DAY: ${{ vars.DEMO_CALL_LIMIT_GLOBAL_PER_DAY }}
+          DEMO_CALL_LIMIT_PER_PHONE_PER_DAY: ${{ vars.DEMO_CALL_LIMIT_PER_PHONE_PER_DAY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          APIFY_API_TOKEN: ${{ secrets.APIFY_API_TOKEN }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          DAPTA_FLOW_WEBHOOK_URL: ${{ secrets.DAPTA_FLOW_WEBHOOK_URL }}
+          DAPTA_API_KEY: ${{ secrets.DAPTA_API_KEY }}
+          DAPTA_WEBHOOK_SECRET: ${{ secrets.DAPTA_WEBHOOK_SECRET }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+        run: |
+          umask 077
+          names=(IMAGE_PREFIX SITE_ADDRESS HTTP_PORT HTTPS_PORT POSTHOG_HOST
+            RESEARCH_TTL_MINUTES DEMO_CALL_MAX_SECONDS
+            RESEARCH_LIMIT_PER_IP_PER_DAY RESEARCH_LIMIT_GLOBAL_PER_DAY
+            DEMO_CALL_LIMIT_GLOBAL_PER_DAY DEMO_CALL_LIMIT_PER_PHONE_PER_DAY
+            ANTHROPIC_API_KEY EXA_API_KEY FIRECRAWL_API_KEY APIFY_API_TOKEN
+            ELEVENLABS_API_KEY DAPTA_FLOW_WEBHOOK_URL DAPTA_API_KEY
+            DAPTA_WEBHOOK_SECRET POSTHOG_KEY)
+          : > .env.next
+          for name in "${names[@]}"; do
+            value="${!name}"
+            [[ -z "$value" ]] && continue
+            # Single quotes keep Compose from expanding $ inside the value.
+            if [[ "$value" == *"'"* || "$value" == *$'\n'* ]]; then
+              echo "::error::$name contains a single quote or a newline" >&2
+              exit 1
+            fi
+            printf "%s='%s'\n" "$name" "$value" >> .env.next
+          done
+      - name: Ship configuration
+        run: |
+          scp -q docker-compose.yml Caddyfile deploy/deploy.sh "$TARGET:tadap/"
+          scp -q .env.next "$TARGET:tadap/.env.next"
+          rm .env.next
+      - name: Deploy (rolls back on failure)
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          ssh "$TARGET" "docker login ghcr.io --username '$GITHUB_ACTOR' --password-stdin >/dev/null \
+            && { bash tadap/deploy.sh '$GITHUB_SHA'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status; }" \
+            <<< "$REGISTRY_TOKEN"
+      - name: Smoke test over HTTPS
+        env:
+          SITE_DOMAIN: ${{ vars.SITE_DOMAIN }}
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors \
+            "https://$SITE_DOMAIN/api/health"

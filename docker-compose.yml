@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+      labels:
+        # Links the image in GHCR to this repository.
+        org.opencontainers.image.source: https://github.com/GaboDotCodes/tadap-onboarding
     image: ${IMAGE_PREFIX:-tadap}/api:${IMAGE_TAG:-local}
     env_file:
       - path: .env
@@ -13,6 +16,9 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      labels:
+        # Links the image in GHCR to this repository.
+        org.opencontainers.image.source: https://github.com/GaboDotCodes/tadap-onboarding
     image: ${IMAGE_PREFIX:-tadap}/web:${IMAGE_TAG:-local}
     restart: unless-stopped
 
