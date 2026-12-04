@@ -14,7 +14,7 @@ set -euo pipefail
 pubkey="${1:?usage: bootstrap-server.sh '<ssh public key>'}"
 
 if ! command -v docker >/dev/null 2>&1; then
-  echo "Installing Docker..."
+  echo "Instalando Docker..."
   curl -fsSL https://get.docker.com | sh
 fi
 
@@ -39,10 +39,10 @@ chmod 600 /home/deploy/.ssh/authorized_keys
 
 install -d -m 700 -o deploy -g deploy /home/deploy/tadap
 
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'; then
+if command -v ufw >/dev/null 2>&1 && grep -q 'Status: active' <<< "$(ufw status)"; then
   ufw allow OpenSSH >/dev/null
   ufw allow 80/tcp >/dev/null
   ufw allow 443/tcp >/dev/null
 fi
 
-echo "Server ready: deploy@$(hostname) can run Docker."
+echo "Servidor listo: deploy@$(hostname) puede usar Docker."

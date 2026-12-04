@@ -99,7 +99,7 @@ jobs:
       contents: read
       packages: read
     env:
-      TARGET: deploy@${{ vars.DEPLOY_HOST }}
+      DEPLOY_TARGET: deploy@${{ vars.DEPLOY_HOST }}
     steps:
       - uses: actions/checkout@v7
       - name: SSH access
@@ -155,15 +155,20 @@ jobs:
             printf "%s='%s'\n" "$name" "$value" >> .env.next
           done
       - name: Ship configuration
+        # deploy.sh installs incoming/ and keeps the live config for a rollback.
         run: |
-          scp -q docker-compose.yml Caddyfile deploy/deploy.sh "$TARGET:tadap/"
-          scp -q .env.next "$TARGET:tadap/.env.next"
+          ssh "$DEPLOY_TARGET" 'rm -rf tadap/incoming && mkdir -p tadap/incoming'
+          scp -q docker-compose.yml Caddyfile "$DEPLOY_TARGET:tadap/incoming/"
+          scp -q .env.next "$DEPLOY_TARGET:tadap/incoming/.env"
+          scp -q deploy/deploy.sh "$DEPLOY_TARGET:tadap/"
           rm .env.next
       - name: Deploy (rolls back on failure)
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
-          ssh "$TARGET" "docker login ghcr.io --username '$GITHUB_ACTOR' --password-stdin >/dev/null \
+          # The actor and the SHA expand on the runner, on purpose; the exit status stays remote.
+          # shellcheck disable=SC2029
+          ssh "$DEPLOY_TARGET" "docker login ghcr.io --username '$GITHUB_ACTOR' --password-stdin >/dev/null \
             && { bash tadap/deploy.sh '$GITHUB_SHA'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status; }" \
             <<< "$REGISTRY_TOKEN"
       - name: Smoke test over HTTPS

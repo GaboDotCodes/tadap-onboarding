@@ -234,7 +234,18 @@ provider_secret() {
 
 # dns_points_here: does SITE_DOMAIN already resolve to DEPLOY_HOST?
 dns_points_here() {
-  dig +short A "$SITE_DOMAIN" | grep -qxF "$DEPLOY_HOST"
+  grep -qxF "$DEPLOY_HOST" <<< "$(dig +short A "$SITE_DOMAIN")"
+}
+
+# has_github_secret NAME: is secret NAME already set in this repo?
+has_github_secret() {
+  grep -qxF "$1" <<< "$(gh secret list --json name --jq '.[].name')"
+}
+
+# latest_dispatch_run: id of the newest manually dispatched CI run on main.
+latest_dispatch_run() {
+  gh run list --workflow ci.yml --branch main --event workflow_dispatch --limit 1 \
+    --json databaseId --jq '.[0].databaseId // ""'
 }
 
 # The temporary home of the deploy key; removed on any exit.
@@ -245,14 +256,14 @@ run_wizard() {
 
 cd "$(git rev-parse --show-toplevel)"
 ENV_FILE=.env.deploy
-require gh git ssh ssh-keygen ssh-keyscan openssl
+require gh git ssh ssh-keygen openssl
 if ! gh auth status >/dev/null 2>&1; then
   printf '  Inicia sesión en GitHub primero: gh auth login\n' >&2
   exit 1
 fi
 REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 
-TOTAL_STAGES=7
+TOTAL_STAGES=8
 
 banner "tadap: despliegue continuo en Vultr ($REPO)"
 
@@ -306,10 +317,12 @@ note "Si el servidor ya está listo puedes saltarlo. Repetirlo rota la llave de 
 if confirm "¿Preparar el servidor ahora?"; then
   KEYDIR=$(mktemp -d)
   ssh-keygen -q -t ed25519 -N '' -C "tadap-deploy@github-actions" -f "$KEYDIR/id_ed25519"
-  ssh -o StrictHostKeyChecking=accept-new "root@$DEPLOY_HOST" \
-    "bash -s -- $(printf '%q' "$(cat "$KEYDIR/id_ed25519.pub")")" < deploy/bootstrap-server.sh
-  ssh-keyscan -t ed25519 "$DEPLOY_HOST" 2>/dev/null > "$KEYDIR/known_hosts"
-  # Proves the pair works exactly as CI will use it.
+  # The host key accepted in this session is the one CI will pin.
+  ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KEYDIR/known_hosts" \
+    "root@$DEPLOY_HOST" "bash -s -- $(printf '%q' "$(cat "$KEYDIR/id_ed25519.pub")")" \
+    < deploy/bootstrap-server.sh
+  note "Huella del servidor que fija CI: $(ssh-keygen -lf "$KEYDIR/known_hosts" | head -n1)"
+  # Proves the key pair and the pinned host key work exactly as CI will use them.
   ssh -i "$KEYDIR/id_ed25519" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$KEYDIR/known_hosts" "deploy@$DEPLOY_HOST" \
     'docker version --format "  ✓ deploy entra y ve Docker {{.Server.Version}}"'
@@ -318,8 +331,12 @@ if confirm "¿Preparar el servidor ahora?"; then
   rm -rf "$KEYDIR"
   KEYDIR=""
 fi
-# Last, because it switches on the deploy job in CI.
-set_var DEPLOY_HOST "$DEPLOY_HOST"
+# Last, and only with a deploy key in place: it switches on the deploy job in CI.
+if has_github_secret DEPLOY_SSH_KEY; then
+  set_var DEPLOY_HOST "$DEPLOY_HOST"
+else
+  warn "Sin DEPLOY_SSH_KEY en GitHub, el despliegue sigue apagado: repite esta etapa."
+fi
 pause
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -339,10 +356,13 @@ open_url "https://console.apify.com/settings/integrations"
 provider_secret APIFY_API_TOKEN "APIFY_API_TOKEN:"
 
 # ──────────────────────────────────────────────────────────────────────────
-stage "Claves: voz y Llamada Demo"
-step "ElevenLabs (Muestra de Llamada): crea una API key."
+stage "Claves: ElevenLabs (Muestra de Llamada)"
+step "Crea una API key en ElevenLabs y cópiala."
 open_url "https://elevenlabs.io/app/settings/api-keys"
 provider_secret ELEVENLABS_API_KEY "ELEVENLABS_API_KEY:"
+
+# ──────────────────────────────────────────────────────────────────────────
+stage "Claves: Dapta (Llamada Demo)"
 step "Dapta, en Flow Studio: abre el flow «Webhook → Dapta Phone Call», activa la"
 say "  Public Route y copia la URL completa (lleva la llave del flow: es un secreto)."
 open_url "https://docs.dapta.ai/flow-studio/setting-up-triggers-in-flow-studio"
@@ -376,13 +396,21 @@ stage "Primer despliegue"
 say "Desde ahora cada merge a main despliega solo. Para no esperar al próximo merge,"
 say "puedes desplegar main ya (usa los secrets que acabas de cargar)."
 if confirm "¿Desplegar main ahora?"; then
+  LAST_RUN_ID=$(latest_dispatch_run)
   gh workflow run ci.yml --ref main
   note "Esperando a que GitHub registre la ejecución…"
-  sleep 5
-  RUN_ID=$(gh run list --workflow ci.yml --branch main --event workflow_dispatch --limit 1 \
-    --json databaseId --jq '.[0].databaseId')
-  open_url "https://github.com/$REPO/actions/runs/$RUN_ID"
-  if confirm "¿Seguir el despliegue aquí? (tarda unos minutos)"; then
+  RUN_ID="$LAST_RUN_ID"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 3
+    RUN_ID=$(latest_dispatch_run)
+    [[ "$RUN_ID" != "$LAST_RUN_ID" ]] && break
+  done
+  if [[ "$RUN_ID" == "$LAST_RUN_ID" ]]; then
+    warn "GitHub aún no muestra la ejecución: síguela en https://github.com/$REPO/actions"
+    RUN_ID=""
+  fi
+  [[ -n "$RUN_ID" ]] && open_url "https://github.com/$REPO/actions/runs/$RUN_ID"
+  if [[ -n "$RUN_ID" ]] && confirm "¿Seguir el despliegue aquí? (tarda unos minutos)"; then
     if gh run watch "$RUN_ID" --exit-status; then
       say "✓ tadap está en https://$SITE_DOMAIN"
     else
