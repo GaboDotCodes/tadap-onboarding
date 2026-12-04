@@ -1,4 +1,4 @@
-import type { PublicConfig } from '@tadap/schemas'
+import type { PosthogConfig } from '@tadap/schemas'
 import { noopAnalytics, type Analytics } from './analytics.ts'
 
 /**
@@ -6,7 +6,7 @@ import { noopAnalytics, type Analytics } from './analytics.ts'
  * only downloaded when it is going to be used.
  */
 export async function createPosthogAnalytics(
-  config: PublicConfig['posthog'],
+  config: PosthogConfig | null,
 ): Promise<Analytics> {
   if (!config) return noopAnalytics
 

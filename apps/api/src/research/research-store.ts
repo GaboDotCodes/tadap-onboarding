@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { ResearchEvent } from '@tadap/schemas'
+import { ResearchEvent, type BusinessInput } from '@tadap/schemas'
 import type { Clock } from '../providers/clock.ts'
 import type { ResearchEngine } from '../providers/research-engine.ts'
 
@@ -28,7 +28,9 @@ export function createResearchStore(deps: {
   engine: ResearchEngine
   clock: Clock
   ttlMs: number
-  onInvalidEvent?: (event: unknown, error: unknown) => void
+  onInvalidEvent: (event: unknown, error: unknown) => void
+  /** The engine threw: the Research ends with whatever it had found. */
+  onEngineFailure: (error: unknown) => void
 }) {
   const researches = new Map<string, Research>()
 
@@ -49,17 +51,19 @@ export function createResearchStore(deps: {
     for (const listener of research.listeners) listener()
   }
 
-  async function run(research: Research, business: string) {
+  async function run(research: Research, business: BusinessInput) {
     try {
       for await (const raw of deps.engine.research({ business }, research.abort.signal)) {
         const parsed = ResearchEvent.safeParse(raw)
         if (!parsed.success) {
-          deps.onInvalidEvent?.(raw, parsed.error)
+          deps.onInvalidEvent(raw, parsed.error)
           continue
         }
         research.events.push(parsed.data)
         notify(research)
       }
+    } catch (error) {
+      if (!research.abort.signal.aborted) deps.onEngineFailure(error)
     } finally {
       research.finished = true
       notify(research)
@@ -67,7 +71,7 @@ export function createResearchStore(deps: {
   }
 
   return {
-    start(business: string): string {
+    start(business: BusinessInput): string {
       sweepExpired()
       const research: Research = {
         id: randomUUID(),

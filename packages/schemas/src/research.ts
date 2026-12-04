@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 /** What the Lead types to identify their Business: a URL or a handle. */
 export const BusinessInput = z.string().trim().min(1).max(500)
+export type BusinessInput = z.infer<typeof BusinessInput>
 
 export const CreateResearchRequest = z.object({
   business: BusinessInput,

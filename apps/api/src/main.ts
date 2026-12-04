@@ -7,9 +7,8 @@ import { createFakeResearchEngine } from './providers/fake-research-engine.ts'
 const env = readEnv()
 
 const app = createApp({
-  providers: { researchEngine: createFakeResearchEngine() },
+  providers: { researchEngine: createFakeResearchEngine(), clock: systemClock },
   config: {
-    clock: systemClock,
     researchTtlMs: env.RESEARCH_TTL_MINUTES * 60 * 1000,
     posthog: env.POSTHOG_KEY ? { key: env.POSTHOG_KEY, host: env.POSTHOG_HOST } : null,
   },

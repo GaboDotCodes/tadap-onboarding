@@ -15,6 +15,7 @@ Reglas que `/code-review` aplica a cada cambio. Las de capas del frontend tambi�
 - **Fábrica con proveedores:** la API se construye con `createApp({ providers, config })`. Todo lo externo (motor de Investigación, Dapta, ElevenLabs, PostHog del servidor, reloj) llega como proveedor; `main.ts` es el único lugar que arma los reales a partir del entorno.
 - **Cada proveedor detrás de una interfaz** (puerto) en `src/providers/`. Los módulos dependen de la interfaz, nunca de un SDK. Cada proveedor es opcional: si falta su key, la demo se degrada sin romperse.
 - **Rutas delgadas:** una ruta valida con zod, delega en un módulo y traduce el resultado o el error a HTTP. No contiene lógica de negocio ni habla con proveedores.
+- **Fallas de proveedores contenidas:** un proveedor que falla nunca tumba el proceso. El módulo que lo usa atrapa el error, lo reporta y sigue con lo que tenga.
 - **Lógica en módulos** (`src/research/`, …): módulos profundos con una interfaz pequeña. El tiempo se lee del `Clock` inyectado, nunca de `Date.now()` directo, para que las pruebas lo controlen.
 - **Estado en memoria con expiración** (ADR-0002): no hay base de datos.
 
@@ -36,7 +37,8 @@ Cada capa solo usa la de abajo:
 - **Plantillas** (`components/templates`): layout con slots, sin estado.
 - **Vistas:** no tienen lógica propia. Llaman composables y hacen `provide` de un contexto tipado (`src/contexts/`, con `InjectionKey<ReturnType<typeof useX>>`). Componen organismos dentro de una plantilla; no usan átomos ni moléculas sueltos.
 - **Sin props drilling:** un dato de la vista llega al organismo que lo usa por el contexto, no pasando por componentes intermedios. Las props son para lo que un átomo o una molécula muestran.
-- Los servicios de toda la app (QueryClient, router, analítica) se instalan como plugin en `src/tadap.ts` y se leen desde composables (`useAnalytics`, `useRouter`), no desde componentes.
+- **Contexto de vista ≠ servicios de la app.** La regla de "solo los organismos hacen `inject`" es sobre el contexto que provee una vista. Los servicios de toda la app (QueryClient, router, analítica) se instalan como plugin en `src/tadap.ts` y se leen solo desde composables (`useAnalytics`, `useRouter`), nunca desde componentes.
+- **`App.vue` es el marco de la app:** pinta lo que va en todas las pantallas (la franja de "no afiliado") y el `RouterView`. Puede usar átomos con props fijas; no tiene estado ni lógica.
 
 ## Pruebas
 

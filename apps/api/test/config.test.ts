@@ -1,11 +1,12 @@
+import type { PosthogConfig } from '@tadap/schemas'
 import { describe, expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { manualClock, scriptedResearchEngine } from './support.ts'
 
-function appWith(posthog: { key: string; host: string } | null) {
+function appWith(posthog: PosthogConfig | null) {
   return createApp({
-    providers: { researchEngine: scriptedResearchEngine([]) },
-    config: { clock: manualClock(), researchTtlMs: 60_000, posthog },
+    providers: { researchEngine: scriptedResearchEngine([]), clock: manualClock() },
+    config: { researchTtlMs: 60_000, posthog },
   })
 }
 
